@@ -32,6 +32,11 @@ jobs:
           php-version: '8.5'
           extensions: intl, pdo_sqlite
           coverage: none
+      - name: Configure workspace repositories
+        run: |
+          composer config --global repositories.core "{\"type\":\"path\",\"url\":\"${GITHUB_WORKSPACE}/core\",\"options\":{\"symlink\":true,\"versions\":{\"crosseno/core\":\"0.1.0\"}}}"
+          composer config --global repositories.lexicon "{\"type\":\"path\",\"url\":\"${GITHUB_WORKSPACE}/lexicon\",\"options\":{\"symlink\":true,\"versions\":{\"crosseno/lexicon\":\"0.1.0\"}}}"
+          composer config --global repositories.lexicon-sqlite "{\"type\":\"path\",\"url\":\"${GITHUB_WORKSPACE}/lexicon-sqlite\",\"options\":{\"symlink\":true,\"versions\":{\"crosseno/lexicon-sqlite\":\"0.1.0\"}}}"
       - uses: ramsey/composer-install@v4
         with:
           dependency-versions: ${{ matrix.dependencies }}

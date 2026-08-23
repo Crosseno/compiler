@@ -3,11 +3,6 @@
     "description": "Deterministic offline compilation of raw lexical data into immutable Crosseno language packs.",
     "type": "library",
     "license": "MIT",
-    "repositories": [
-        {"type": "path", "url": "../core", "options": {"symlink": true, "versions": {"crosseno/core": "0.1.0"}}},
-        {"type": "path", "url": "../lexicon", "options": {"symlink": true, "versions": {"crosseno/lexicon": "0.1.0"}}},
-        {"type": "path", "url": "../lexicon-sqlite", "options": {"symlink": true, "versions": {"crosseno/lexicon-sqlite": "0.1.0"}}}
-    ],
     "require": {
         "php": "^8.5",
         "ext-intl": "*",

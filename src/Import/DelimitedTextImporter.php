@@ -35,8 +35,8 @@ final readonly class DelimitedTextImporter extends AbstractFileImporter
         }
 
         try {
-            $maximumLineBytes = $this->maximumLineBytes($limits);
-            $header = fgetcsv($handle, $maximumLineBytes, $this->delimiter, '"', '');
+            $maximumRecordBytes = $this->maximumRecordBytes($limits);
+            $header = $this->readRecord($handle, $maximumRecordBytes);
             if (!\is_array($header) || \count($header) > $limits->maximumFields) {
                 throw new InvalidSourceRecord('Delimited source requires a bounded header row.');
             }
@@ -60,7 +60,7 @@ final readonly class DelimitedTextImporter extends AbstractFileImporter
             }
 
             $number = 0;
-            while (($row = fgetcsv($handle, $maximumLineBytes, $this->delimiter, '"', '')) !== false) {
+            while (($row = $this->readRecord($handle, $maximumRecordBytes)) !== null) {
                 ++$number;
                 $this->assertRecord($number, $limits);
                 if (\count($row) !== \count($headerNames)) {
@@ -76,16 +76,72 @@ final readonly class DelimitedTextImporter extends AbstractFileImporter
         }
     }
 
-    /** @return positive-int */
-    private function maximumLineBytes(ImportLimits $limits): int
+    /**
+     * Read one logical record, which may span lines inside quoted fields,
+     * without buffering more than $maximumBytes, then parse it.
+     *
+     * @param resource $handle
+     * @return list<string|null>|null
+     */
+    private function readRecord($handle, int $maximumBytes): ?array
     {
-        $value = $limits->maximumFieldBytes > intdiv(PHP_INT_MAX, $limits->maximumFields)
-            ? PHP_INT_MAX
-            : $limits->maximumFieldBytes * $limits->maximumFields;
-        if ($value < 1) {
-            throw new InvalidConfiguration('Delimited line limit must be positive.');
+        $record = '';
+        $inQuotes = false;
+        $atFieldStart = true;
+        while (($line = $this->readBoundedLine($handle, $maximumBytes - \strlen($record))) !== null) {
+            $record .= $line;
+            if ($inQuotes || str_contains($line, '"')) {
+                [$inQuotes, $atFieldStart] = $this->scanQuotes($line, $inQuotes, $atFieldStart);
+            }
+            if (!$inQuotes) {
+                break;
+            }
+            $atFieldStart = false;
+        }
+        if ($record === '') {
+            return null;
+        }
+        if ($inQuotes) {
+            throw new InvalidSourceRecord('Delimited source ends inside a quoted field.');
+        }
+        $record = preg_replace('/\r?\n\z/', '', $record) ?? $record;
+
+        /** @var list<string|null> */
+        return str_getcsv($record, $this->delimiter, '"', '');
+    }
+
+    /**
+     * Track quoting state the way PHP's CSV parser does: an enclosure opens a
+     * field only at its start (after optional spaces), and a doubled enclosure
+     * inside a quoted field is an escaped quote.
+     *
+     * @return array{bool, bool}
+     */
+    private function scanQuotes(string $line, bool $inQuotes, bool $atFieldStart): array
+    {
+        $length = \strlen($line);
+        for ($i = 0; $i < $length; ++$i) {
+            $char = $line[$i];
+            if ($inQuotes) {
+                if ($char === '"') {
+                    if ($i + 1 < $length && $line[$i + 1] === '"') {
+                        ++$i;
+                    } else {
+                        $inQuotes = false;
+                    }
+                }
+                continue;
+            }
+            if ($char === $this->delimiter || $char === "\n") {
+                $atFieldStart = true;
+            } elseif ($atFieldStart && $char === '"') {
+                $inQuotes = true;
+                $atFieldStart = false;
+            } elseif (!$atFieldStart || ($char !== ' ' && $char !== "\t" && $char !== "\r")) {
+                $atFieldStart = false;
+            }
         }
 
-        return $value;
+        return [$inQuotes, $atFieldStart];
     }
 }

@@ -93,6 +93,12 @@ final readonly class RecordMapper
     private function integer(mixed $value, string $label, int $minimum, int $maximum): int
     {
         if (\is_string($value) && preg_match('/^(0|[1-9][0-9]*)$/D', $value) === 1) {
+            // Compare canonical digits before casting: PHP saturates oversized
+            // decimal strings to PHP_INT_MAX instead of failing.
+            $limit = (string) $maximum;
+            if (\strlen($value) > \strlen($limit) || (\strlen($value) === \strlen($limit) && strcmp($value, $limit) > 0)) {
+                throw new InvalidSourceRecord($label . ' is outside its allowed integer range.');
+            }
             $value = (int) $value;
         }
         if (!\is_int($value) || $value < $minimum || $value > $maximum) {

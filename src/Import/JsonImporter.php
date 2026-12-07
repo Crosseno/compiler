@@ -52,13 +52,9 @@ final readonly class JsonImporter extends AbstractFileImporter
         }
         try {
             $number = 0;
-            $maximumLineBytes = $limits->maximumFieldBytes > intdiv(PHP_INT_MAX - 1, $limits->maximumFields)
-                ? PHP_INT_MAX
-                : max(1, $limits->maximumFieldBytes * $limits->maximumFields + 1);
-            while (($line = fgets($handle, $maximumLineBytes)) !== false) {
-                if (\strlen($line) >= $maximumLineBytes && !str_ends_with($line, "\n")) {
-                    throw new InvalidSourceRecord('NDJSON line exceeds the configured bound.');
-                }
+            $maximumLineBytes = $this->maximumRecordBytes($limits);
+            $maximumLineBytes = $maximumLineBytes === PHP_INT_MAX ? PHP_INT_MAX : $maximumLineBytes + 1;
+            while (($line = $this->readBoundedLine($handle, $maximumLineBytes)) !== null) {
                 if (trim($line) === '') {
                     continue;
                 }

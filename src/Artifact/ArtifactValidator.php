@@ -16,12 +16,17 @@ final readonly class ArtifactValidator
             throw new ArtifactFailure('Pack root does not exist.');
         }
         $manifestPath = $this->contained($resolved, 'manifest.json');
-        $json = file_get_contents($manifestPath);
+        $maximumManifestBytes = 2_097_152;
+        // Bounded read: never allocate more than the limit plus one byte.
+        $json = file_get_contents($manifestPath, false, null, 0, $maximumManifestBytes + 1);
         if (!\is_string($json)) {
             throw new ArtifactFailure('Manifest could not be read.');
         }
+        if (\strlen($json) > $maximumManifestBytes) {
+            throw new ArtifactFailure('Manifest exceeds the byte limit.');
+        }
         try {
-            $manifest = LanguagePackManifest::fromJson($json, 2_097_152, 10_000, 128);
+            $manifest = LanguagePackManifest::fromJson($json, $maximumManifestBytes, 10_000, 128);
         } catch (\Throwable $exception) {
             throw new ArtifactFailure('Manifest validation failed.', previous: $exception);
         }

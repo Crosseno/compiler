@@ -136,30 +136,61 @@ final readonly class LexicalPipeline
             new LanguageCode($clue->language);
         }
 
+        // Stage and validate every change first; shared catalog state is only
+        // mutated after the whole record has been accepted.
         $version = StableKeyAlgorithmVersion::v1();
         $answerKey = $this->keys->answer($namespace, [$normalized], $version)->coreKey->value;
         $lexemeKey = $this->keys->lexeme($namespace, [$lemma, $record->language, $record->partOfSpeech ?? ''], $version)->value;
         $lexeme = new CompiledLexeme($lexemeKey, $lemma, $record->language, $record->partOfSpeech);
-        $this->insertIdentical($lexemes, $lexemeKey, $lexeme, 'lexeme');
+        $this->assertInsertable($lexemes, $lexemeKey, $lexeme, 'lexeme');
 
         $senseKey = null;
+        $sense = null;
+        /** @var array<string, CompiledClue> $stagedClues */
+        $stagedClues = [];
         if ($definition !== null || $record->senseId !== null || $record->clues !== []) {
             $identity = $record->senseId === null ? ['definition', $definition ?? ''] : ['source-id', $record->sourceId, $this->nfc($record->senseId, 'sense ID')];
             $senseKey = $this->keys->sense($namespace, [$lexemeKey, ...$identity], $version)->coreKey->value;
             $sense = new CompiledSense($senseKey, $lexemeKey, $definition ?? '', $record->sourceId, $record->themes);
-            $this->insertIdentical($senses, $senseKey, $sense, 'sense');
-            foreach ($record->themes as $topic) {
-                $topics[$topic] = $topic;
-            }
+            $this->assertInsertable($senses, $senseKey, $sense, 'sense');
             foreach ($record->clues as $clue) {
                 $text = $this->nfc($clue->text, 'clue');
                 $clueKey = $this->auxiliaryKeys->clue($namespace, [$senseKey, $clue->language, $text]);
-                $this->insertIdentical($clues, $clueKey, new CompiledClue($clueKey, $senseKey, $clue->language, $text, $clue->difficulty), 'clue');
+                $compiledClue = new CompiledClue($clueKey, $senseKey, $clue->language, $text, $clue->difficulty);
+                $this->assertInsertable($clues, $clueKey, $compiledClue, 'clue');
+                $this->assertInsertable($stagedClues, $clueKey, $compiledClue, 'clue');
+                $stagedClues[$clueKey] = $compiledClue;
             }
         }
 
         $cellValues = array_map(static fn($cell): string => $cell->value, $cells);
-        if (!isset($answers[$answerKey])) {
+        $existing = $answers[$answerKey] ?? null;
+        if ($existing !== null) {
+            if ($existing->cells !== $cellValues || $existing->lexemeKey !== $lexemeKey) {
+                throw new StableKeyCollision('Answer stable-key collision or incompatible homograph merge.');
+            }
+            if ($existing->frequency > PHP_INT_MAX - $record->frequency) {
+                throw new InvalidSourceRecord('frequency_overflow');
+            }
+            if ($record->difficulty !== null && $existing->difficultyTotal > PHP_INT_MAX - $record->difficulty) {
+                throw new InvalidSourceRecord('difficulty_overflow');
+            }
+            $properName = $this->mergeFlag($existing->properName, $record->properName);
+            $abbreviation = $this->mergeFlag($existing->abbreviation, $record->abbreviation);
+        }
+
+        $lexemes[$lexemeKey] ??= $lexeme;
+        if ($senseKey !== null && $sense !== null) {
+            $senses[$senseKey] ??= $sense;
+            foreach ($record->themes as $topic) {
+                $topics[$topic] = $topic;
+            }
+            foreach ($stagedClues as $clueKey => $compiledClue) {
+                $clues[$clueKey] ??= $compiledClue;
+            }
+        }
+
+        if ($existing === null) {
             $answers[$answerKey] = new CompiledAnswer(
                 $answerKey,
                 $record->answer,
@@ -178,21 +209,15 @@ final readonly class LexicalPipeline
             return;
         }
 
-        $answer = $answers[$answerKey];
-        if ($answer->cells !== $cellValues || $answer->lexemeKey !== $lexemeKey) {
-            throw new StableKeyCollision('Answer stable-key collision or incompatible homograph merge.');
-        }
+        $answer = $existing;
         $answer->displayText = strcmp($answer->displayText, $record->answer) <= 0 ? $answer->displayText : $record->answer;
-        if ($answer->frequency > PHP_INT_MAX - $record->frequency) {
-            throw new InvalidSourceRecord('frequency_overflow');
-        }
         $answer->frequency += $record->frequency;
         if ($record->difficulty !== null) {
             $answer->difficultyTotal += $record->difficulty;
             ++$answer->difficultyCount;
         }
-        $answer->properName = $this->mergeFlag($answer->properName, $record->properName);
-        $answer->abbreviation = $this->mergeFlag($answer->abbreviation, $record->abbreviation);
+        $answer->properName = $properName;
+        $answer->abbreviation = $abbreviation;
         $answer->answerClasses = $this->union($answer->answerClasses, $record->answerClasses);
         $answer->dialects = $this->union($answer->dialects, $record->dialects);
         $answer->themes = $this->union($answer->themes, $record->themes);
@@ -212,19 +237,11 @@ final readonly class LexicalPipeline
     }
 
     /**
-     * @template T of object
-     * @param array<string, T> $records
-     * @param T $record
-     * @param-out array<string, T> $records
+     * @param array<string, object> $records
      */
-    private function insertIdentical(array &$records, string $key, object $record, string $type): void
+    private function assertInsertable(array $records, string $key, object $record, string $type): void
     {
-        if (!isset($records[$key])) {
-            $records[$key] = $record;
-
-            return;
-        }
-        if (serialize($records[$key]) !== serialize($record)) {
+        if (isset($records[$key]) && serialize($records[$key]) !== serialize($record)) {
             throw new StableKeyCollision(ucfirst($type) . ' stable-key collision with non-identical canonical records.');
         }
     }

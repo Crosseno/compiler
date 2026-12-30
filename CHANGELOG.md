@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.2 - 2026-12-30
 
+- Add pack audit, pack diff, and accepted clue-suggestion import commands.
 - Fix rejected records partially changing accepted catalog data.
 - Reject overlong NDJSON lines instead of splitting them into records.
 - Reject out-of-range decimal strings instead of saturating them.

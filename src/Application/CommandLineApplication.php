@@ -5,8 +5,12 @@ declare(strict_types=1);
 namespace Crosseno\Compiler\Application;
 
 use Crosseno\Compiler\Artifact\ArtifactValidator;
+use Crosseno\Compiler\Audit\PackAuditor;
+use Crosseno\Compiler\Audit\PackDiffer;
 use Crosseno\Compiler\Configuration\ConfigurationLoader;
 use Crosseno\Compiler\Exception\CompilerException;
+use Crosseno\Compiler\Import\AcceptedCluePatch;
+use Crosseno\Compiler\Import\ClueSuggestionImporter;
 use Crosseno\Compiler\Import\ImporterRegistry;
 use Crosseno\Compiler\Import\ImportLimits;
 use Crosseno\Compiler\Import\RawClue;
@@ -27,6 +31,9 @@ final readonly class CommandLineApplication
                 'validate' => $this->validate($arguments),
                 'inspect' => $this->inspect($arguments),
                 'stats' => $this->stats($arguments),
+                'audit' => $this->audit($arguments),
+                'diff' => $this->diff($arguments),
+                'import-suggestions' => $this->importSuggestions($arguments),
                 'help', '--help', '-h' => $this->help(),
                 default => $this->usageError('Unknown command: ' . $command),
             };
@@ -122,9 +129,58 @@ final readonly class CommandLineApplication
         return 0;
     }
 
+    /** @param list<string> $arguments */
+    private function audit(array $arguments): int
+    {
+        $root = $arguments[2] ?? throw new \InvalidArgumentException('Usage: audit PACK_ROOT.');
+        $report = (new PackAuditor())->audit($root);
+        fwrite(STDOUT, json_encode($report->toArray(), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
+
+        return 0;
+    }
+
+    /** @param list<string> $arguments */
+    private function diff(array $arguments): int
+    {
+        $oldRoot = $arguments[2] ?? throw new \InvalidArgumentException('Usage: diff OLD_PACK_ROOT NEW_PACK_ROOT.');
+        $newRoot = $arguments[3] ?? throw new \InvalidArgumentException('Usage: diff OLD_PACK_ROOT NEW_PACK_ROOT.');
+        $report = (new PackDiffer())->diff($oldRoot, $newRoot);
+        fwrite(STDOUT, json_encode($report->toArray(), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
+
+        return 0;
+    }
+
+    /** @param list<string> $arguments */
+    private function importSuggestions(array $arguments): int
+    {
+        $input = $arguments[2] ?? throw new \InvalidArgumentException('Usage: import-suggestions EXPORT_JSON OUTPUT_NDJSON.');
+        $output = $arguments[3] ?? throw new \InvalidArgumentException('Usage: import-suggestions EXPORT_JSON OUTPUT_NDJSON.');
+        if (file_exists($output)) {
+            throw new \InvalidArgumentException('Suggestion output already exists.');
+        }
+        $patches = (new ClueSuggestionImporter())->importFile($input);
+        $handle = fopen($output, 'xb');
+        if (!\is_resource($handle)) {
+            throw new \InvalidArgumentException('Suggestion output could not be created.');
+        }
+        try {
+            foreach ($patches as $patch) {
+                fwrite($handle, json_encode($patch->toArray(), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
+            }
+        } catch (\Throwable $exception) {
+            fclose($handle);
+            unlink($output);
+            throw $exception;
+        }
+        fclose($handle);
+        fwrite(STDOUT, \sprintf("Exported %d accepted clue patches.\n", \count($patches)));
+
+        return 0;
+    }
+
     private function help(): int
     {
-        fwrite(STDOUT, "Crosseno Compiler\nCommands: import, compile, validate, inspect, stats\n");
+        fwrite(STDOUT, "Crosseno Compiler\nCommands: import, compile, validate, inspect, stats, audit, diff, import-suggestions\n");
 
         return 0;
     }
